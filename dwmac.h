@@ -122,7 +122,25 @@ struct txbuf {
 	uint16_t pto;		 // preamble detect timeout in PAC (+1)
 	deca_to_cb to_cb;
 	deca_tx_complete_cb complete_cb;
+	uint8_t sts_tx_slot; // STS-IV-Slot dieses Frames (nur bei aktivem STS)
+	uint8_t sts_rx_slot; // STS-IV-Slot der erwarteten Antwort
 };
+
+/* STS (Scrambled Timestamp Sequence), Modus 1 (SP1).
+ *
+ * Vor jedem Frame (TX und RX) wird der STS-Zähler neu geladen, damit beide
+ * Geräte mit demselben Startwert arbeiten. Damit nicht jeder Frame dieselbe
+ * STS-Folge trägt, bekommt jede Frame-Art einen eigenen "Slot": der untere
+ * 32-Bit-Teil des IV (iv0) wird um slot * DWMAC_STS_SLOT_STRIDE erhöht. Sender
+ * und Empfänger müssen für denselben Frame denselben Slot wählen. Im freien
+ * Empfang (kein Antwortfenster offen) gilt DWMAC_STS_SLOT_IDLE. */
+#define DWMAC_STS_SLOT_IDLE 0
+
+void dwmac_sts_enable(const uint8_t key16[16], const uint8_t iv16[16]);
+void dwmac_sts_disable(void);
+bool dwmac_sts_active(void);
+void dwmac_tx_set_sts_slots(struct txbuf* tx, uint8_t tx_slot,
+							uint8_t rx_slot);
 
 bool dwmac_init(uint16_t mypanId, uint16_t myAddr, deca_rx_cb rx_cb,
 				deca_to_cb to_cb, deca_err_cb err_cb);
@@ -169,5 +187,8 @@ void dwmac_handle_rx_frame(const struct rxbuf* rx);
 void dwmac_handle_rx_timeout(uint32_t status);
 void dwmac_handle_tx_done(void);
 void dwmac_handle_error(uint32_t status);
+
+/* INTERNAL: lädt den STS-IV für den gegebenen Slot (auch aus dem IRQ) */
+void dwmac_sts_load_iv(uint8_t slot);
 
 #endif

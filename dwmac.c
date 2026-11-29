@@ -22,7 +22,6 @@
 #include "dwtime.h"
 #include "dwutil.h"
 #include "mac802154.h"
-#include "ranging.h" /* twr_sts_active() für STS-IV-Reload pro Frame */
 #include "platform/dwmac_task.h"
 
 #include "log.h"
@@ -43,6 +42,14 @@ static deca_to_cb dwmac_to_cb = NULL;
 static deca_err_cb dwmac_err_cb = NULL;
 static uint32_t mac_tx_cnt = 0;
 static struct txbuf tx_buffer;
+
+/* Abstand der STS-Slots im Zähler (iv0). Ein Vielfaches dessen, was selbst die
+ * längste STS eines Frames an Zählerschritten verbraucht, damit sich die
+ * Folgen zweier Slots nie überlappen. */
+#define DWMAC_STS_SLOT_STRIDE 0x10000UL
+
+static bool sts_active = false;
+static dwt_sts_cp_iv_t sts_iv_base;
 
 /* shared with dwmac_irq.c */
 struct rxbuf rx_buffer;
@@ -366,6 +373,8 @@ void dwmac_tx_prepare_null(struct txbuf* tx)
 	tx->pto = 0;
 	tx->to_cb = NULL;
 	tx->complete_cb = NULL;
+	tx->sts_tx_slot = DWMAC_STS_SLOT_IDLE;
+	tx->sts_rx_slot = DWMAC_STS_SLOT_IDLE;
 }
 
 /* len is without FCS */
@@ -423,6 +432,62 @@ void dwmac_tx_set_complete_handler(struct txbuf* tx, deca_tx_complete_cb h)
 	tx->complete_cb = h;
 }
 
+void dwmac_tx_set_sts_slots(struct txbuf* tx, uint8_t tx_slot, uint8_t rx_slot)
+{
+	tx->sts_tx_slot = tx_slot;
+	tx->sts_rx_slot = rx_slot;
+}
+
+/*
+ * STS
+ */
+
+void dwmac_sts_load_iv(uint8_t slot)
+{
+	dwt_sts_cp_iv_t iv = sts_iv_base;
+	iv.iv0 += (uint32_t)slot * DWMAC_STS_SLOT_STRIDE;
+	dwt_configurestsiv(&iv);
+	dwt_configurestsloadiv();
+}
+
+void dwmac_sts_enable(const uint8_t key16[16], const uint8_t iv16[16])
+{
+	dwt_sts_cp_key_t key;
+	memcpy(&key, key16, sizeof(key));
+	memcpy(&sts_iv_base, iv16, sizeof(sts_iv_base));
+
+	/* Radio anhalten, STS konfigurieren */
+	dwt_forcetrxoff();
+	dwt_configurestsmode(DWT_STS_MODE_1);
+	dwt_configurestskey(&key);
+	dwmac_sts_load_iv(DWMAC_STS_SLOT_IDLE);
+
+	/* Schlüssel sofort löschen (volatile, damit es nicht wegoptimiert wird) */
+	volatile uint8_t* p = (volatile uint8_t*)&key;
+	for (size_t i = 0; i < sizeof(key); i++) {
+		p[i] = 0;
+	}
+
+	sts_active = true;
+}
+
+void dwmac_sts_disable(void)
+{
+	if (!sts_active) {
+		return;
+	}
+
+	dwt_forcetrxoff();
+	dwt_configurestsmode(DWT_STS_MODE_OFF);
+	memset(&sts_iv_base, 0, sizeof(sts_iv_base));
+	sts_active = false;
+}
+
+bool dwmac_sts_active(void)
+{
+	return sts_active;
+}
+
 /* time resolution of tx time is 8ns: given in DTU with last 9 bits 0 */
 void dwmac_tx_set_txtime(struct txbuf* tx, uint64_t time)
 {
@@ -440,9 +505,10 @@ bool dwmac_tx_raw(struct txbuf* tx)
 
 	/* STS-IV vor jedem Frame neu laden: hält den frei laufenden STS-Counter
 	 * beider Geräte synchron (Counter == IV beim Frame-Start). Ohne dies
-	 * driften die Counter auseinander → STS korreliert nicht → Müll-Timestamps. */
-	if (twr_sts_active()) {
-		dwt_configurestsloadiv();
+	 * driften die Counter auseinander → STS korreliert nicht → Müll-Timestamps.
+	 * Der Slot sorgt dafür, dass jede Frame-Art eine eigene STS-Folge hat. */
+	if (sts_active) {
+		dwmac_sts_load_iv(tx->sts_tx_slot);
 	}
 
 	if (tx->sleep_after_tx) {
@@ -640,8 +706,8 @@ int dwmac_get_slot_us(size_t pkt_len, int slot_num)
 void dwmac_rx_reenable(void)
 {
 	if (rx_reenable) {
-		if (twr_sts_active()) {
-			dwt_configurestsloadiv();
+		if (sts_active) {
+			dwmac_sts_load_iv(DWMAC_STS_SLOT_IDLE);
 		}
 		dwt_rxenable(DWT_START_RX_IMMEDIATE);
 	}
@@ -650,6 +716,9 @@ void dwmac_rx_reenable(void)
 void dwmac_set_rx_reenable(bool b)
 {
 	if (b && !rx_reenable) {
+		if (sts_active) {
+			dwmac_sts_load_iv(DWMAC_STS_SLOT_IDLE);
+		}
 		dwt_rxenable(DWT_START_RX_IMMEDIATE);
 	} else if (!b && rx_reenable) {
 		dwt_forcetrxoff();

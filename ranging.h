@@ -78,9 +78,10 @@ void twr_disable_sts(void);
 /**
  * twr_sts_active() — true, solange STS für das Ranging aktiv ist.
  *
- * Wird von der dwmac-Schicht abgefragt, um vor JEDEM Frame (TX und RX)
- * den STS-IV neu zu laden. Das hält die frei laufenden STS-Counter beider
- * Geräte synchron (Counter == IV bei jedem Frame-Start).
+ * Der Zustand liegt in der dwmac-Schicht (dwmac_sts_active()). Sie lädt vor
+ * JEDEM Frame (TX und RX) den STS-IV neu, mit einem eigenen Zähler-Slot pro
+ * Frame-Art (POLL, RESPONSE, FINAL, REPORT). Das hält die STS-Counter beider
+ * Geräte synchron und gibt jedem Frame einer Messung eine andere STS-Folge.
  */
 bool twr_sts_active(void);
 

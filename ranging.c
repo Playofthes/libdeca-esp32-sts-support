@@ -80,8 +80,16 @@ static int retry = 0;
 static bool in_progress = false;
 static uint64_t last_poll_rx_ts;
 
-/* STS-Zustand */
-static bool sts_active = false;
+/* STS-IV-Slots pro Frame-Art (siehe dwmac.h). POLL muss der IDLE-Slot sein,
+ * weil der Responder im freien Empfang auf ihn wartet. Alle übrigen Frames
+ * liegen in einem Antwortfenster, deren Slot der Sender der vorherigen
+ * Nachricht festlegt. Beide Seiten leiten den Slot nur aus der Frame-Art ab. */
+enum twr_sts_slot {
+	TWR_STS_SLOT_POLL = DWMAC_STS_SLOT_IDLE,
+	TWR_STS_SLOT_RESP = 1,
+	TWR_STS_SLOT_FINAL = 2,
+	TWR_STS_SLOT_REPORT = 3,
+};
 
 static void twr_retry(void);
 static void twr_handle_timeout(uint32_t status);
@@ -110,6 +118,7 @@ static bool twr_send_poll(uint64_t ancor)
 
 	dwprot_prepare(tx, 0, single_sided ? TWR_MSG_SSPOLL : TWR_MSG_POLL, ancor);
 	dwmac_tx_set_ranging(tx);
+	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_POLL, TWR_STS_SLOT_RESP);
 	dwmac_tx_expect_response(tx, twr_rx_delay);
 	dwmac_tx_set_preamble_timeout(tx, twr_pto);
 	dwmac_tx_set_timeout_handler(tx, twr_handle_timeout);
@@ -139,6 +148,7 @@ static bool twr_send_response(uint64_t tag, uint64_t poll_rx_ts)
 
 	dwprot_prepare(tx, 0, TWR_MSG_RESP, tag);
 	dwmac_tx_set_ranging(tx);
+	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_RESP, TWR_STS_SLOT_FINAL);
 	dwmac_tx_expect_response(tx, twr_rx_delay);
 	dwmac_tx_set_preamble_timeout(tx, twr_pto);
 	dwmac_tx_set_txtime(tx, resp_tx_time);
@@ -177,6 +187,7 @@ static bool twr_send_ss_response(uint64_t tag, uint64_t poll_rx_ts)
 	msg->poll_rx_ts = (uint32_t)poll_rx_ts;
 	msg->resp_tx_ts = (uint32_t)(resp_tx_time + DWPHY_ANTENNA_DELAY);
 	dwmac_tx_set_ranging(tx);
+	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_RESP, DWMAC_STS_SLOT_IDLE);
 	dwmac_tx_set_txtime(tx, resp_tx_time);
 
 	bool res = dwmac_transmit(tx);
@@ -224,6 +235,9 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 
 	dwmac_tx_set_ranging(tx);
 	dwmac_tx_set_txtime(tx, final_tx_time);
+	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_FINAL,
+						   twr_send_report ? TWR_STS_SLOT_REPORT
+										   : DWMAC_STS_SLOT_IDLE);
 
 	if (twr_send_report) {
 		dwmac_tx_expect_response(tx, twr_rx_delay);
@@ -291,6 +305,7 @@ static bool twr_send_report_msg(uint64_t tag, uint16_t dist, uint16_t cnum,
 
 	uint64_t rep_tx_time = (final_rx_ts + twr_delay_dtu) & DTU_DELAYEDTRX_MASK;
 	dwmac_tx_set_txtime(tx, rep_tx_time);
+	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_REPORT, DWMAC_STS_SLOT_IDLE);
 
 	/* we have been the destination of this TWR sequence — Ergebnis erst
 	 * melden, wenn der REPORT physisch raus ist (siehe oben) */
@@ -474,13 +489,15 @@ static void twr_handle_final(const struct twr_msg_final* msg_final,
 	 * Der Wert stammt aus dem IRQ dieses Frames (rx->sts_ok), nicht aus einem
 	 * späteren Registerzugriff. Der REPORT geht trotzdem raus (mit
 	 * FAILED_VALUE), damit der Initiator neu ansetzt. */
-	if (sts_active && !rx->sts_ok) {
+	bool sts_bad = dwmac_sts_active() && !rx->sts_ok;
+	if (sts_bad) {
 		LOG_ERR("STS schlecht auf FINAL (Qualität %d, Status 0x%04X) — "
 				"Distanz verworfen", rx->sts_qual, rx->sts_stat);
 		dist = TWR_FAILED_VALUE;
 	}
 
-	if (twr_final_cb) {
+	/* Den FINAL-Beobachter nur mit Werten aus einem gültigen Frame füttern */
+	if (twr_final_cb && !sts_bad) {
 		twr_final_cb(msg_final->round, msg_final->delay);
 	}
 
@@ -570,7 +587,7 @@ void twr_handle_message(const struct rxbuf* rx)
 	 * in die Distanz ein (POLL beim Responder, RESPONSE beim Initiator) — ein
 	 * Frame mit schlechtem STS darf dafür nicht verwendet werden. FINAL wird
 	 * in twr_handle_final geprüft, REPORT trägt keinen Zeitstempel. */
-	if (sts_active && !rx->sts_ok) {
+	if (dwmac_sts_active() && !rx->sts_ok) {
 		if (func == TWR_MSG_POLL) {
 			/* Nicht antworten: der Initiator läuft in seinen RX-Timeout und
 			 * setzt neu an. */
@@ -768,39 +785,22 @@ uint16_t twr_get_pto(void)
     return twr_pto;
 }
 
-void twr_configure_sts(const uint8_t *key16, const uint8_t *iv16)
+void twr_configure_sts(const uint8_t* key16, const uint8_t* iv16)
 {
-    dwt_sts_cp_key_t sts_key;
-    dwt_sts_cp_iv_t  sts_iv;
-    memcpy(&sts_key, key16, 16);
-    memcpy(&sts_iv,  iv16,  16);
-
-    /* Radio anhalten, STS konfigurieren, dann RX neu starten */
-    dwt_forcetrxoff();
-    dwt_configurestsmode(DWT_STS_MODE_1);
-    dwt_configurestskey(&sts_key);
-    dwt_configurestsiv(&sts_iv);
-    dwt_configurestsloadiv();
-
-    /* Schlüsselmaterial sofort löschen */
-    memset(&sts_key, 0, sizeof(sts_key));
-    memset(&sts_iv,  0, sizeof(sts_iv));
-
-    sts_active = true;
-    LOG_INF("STS Modus 1 aktiv");
+	dwmac_sts_enable(key16, iv16);
+	LOG_INF("STS Modus 1 aktiv");
 }
 
 void twr_disable_sts(void)
 {
-    if (!sts_active) return;
-
-    dwt_forcetrxoff();
-    dwt_configurestsmode(DWT_STS_MODE_OFF);
-    sts_active = false;
-    LOG_INF("STS deaktiviert");
+	if (!dwmac_sts_active()) {
+		return;
+	}
+	dwmac_sts_disable();
+	LOG_INF("STS deaktiviert");
 }
 
 bool twr_sts_active(void)
 {
-    return sts_active;
+	return dwmac_sts_active();
 }
