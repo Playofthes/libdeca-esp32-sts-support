@@ -9,6 +9,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef __ZEPHYR__
 #include <zephyr/random/random.h>
 #endif
@@ -24,8 +25,11 @@
 #include "ranging.h"
 
 #define TWR_DEBUG_CALCULATION 0
-#define TWR_MAX_RETRY		  3
-#define TWR_RETRY_DELAY		  20  /* random with this maximum in ms */
+/* libdeca-Default: 3 Retries / 20 ms. Erhöht, damit ein TWR-Durchlauf
+ * Kollisionen mit fremdem Verkehr (zweiter Transponder) intern übersteht,
+ * statt sofort auf die langsameren App-Retries zurückzufallen. */
+#define TWR_MAX_RETRY		  9
+#define TWR_RETRY_DELAY		  25  /* random with this maximum in ms */
 #define TWR_SPI_US_PER_BYTE	  2.3 /* TODO: measured with 8MHz DMA for 12 byte */
 
 /*
@@ -67,6 +71,7 @@ static bool twr_send_report;
 
 /* state */
 static twr_cb_t twr_observer_cb;
+static twr_final_cb_t twr_final_cb;
 static uint64_t twr_dst;
 static uint16_t twr_cnum = 0;
 static bool single_sided = false;
@@ -74,6 +79,9 @@ static uint8_t expected_msg = 0;
 static int retry = 0;
 static bool in_progress = false;
 static uint64_t last_poll_rx_ts;
+
+/* STS-Zustand */
+static bool sts_active = false;
 
 static void twr_retry(void);
 static void twr_handle_timeout(uint32_t status);
@@ -210,6 +218,9 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 	final_msg->cnum = twr_cnum;
 	final_msg->round = resp_rx_ts - poll_tx_ts;
 	final_msg->delay = final_tx_ts - resp_rx_ts;
+	/* Kopie für den FINAL-Beobachter (der TX-Puffer gehört gleich dem MAC). */
+	uint32_t sent_round = final_msg->round;
+	uint32_t sent_delay = final_msg->delay;
 
 	dwmac_tx_set_ranging(tx);
 	dwmac_tx_set_txtime(tx, final_tx_time);
@@ -228,6 +239,9 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 		// LOG_DBG_TS("\tResp RX TS:\t", resp_rx_ts);
 		// LOG_DBG_TS("\tFina TX TS:\t", final_tx_time);
 		expected_msg = twr_send_report ? TWR_MSG_REPO : 0;
+		if (twr_final_cb) {
+			twr_final_cb(sent_round, sent_delay);
+		}
 	} else {
 		LOG_ERR("Failed to send Final");
 		twr_retry();
@@ -243,6 +257,20 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 	}
 
 	return res;
+}
+
+/* Ergebnis-Meldung erst nach TX-DONE des REPORTs (Delayed-TX ~10 ms):
+ * Würde sie sofort gemeldet, sendet die Anwendung ihr AUTH_RESULT noch vor
+ * dem REPORT und bricht ihn per forcetrxoff ab — der Initiator läuft dann
+ * in einen Retry-Sturm und verpasst das Result. */
+static uint64_t report_pending_tag;
+static uint16_t report_pending_dist;
+static uint16_t report_pending_cnum;
+
+static void twr_report_tx_done(void)
+{
+	twr_handle_result(report_pending_tag, twr_my_mac(report_pending_tag),
+					  report_pending_dist, report_pending_cnum, false, false);
 }
 
 /* ANCOR -> TAG */
@@ -264,12 +292,21 @@ static bool twr_send_report_msg(uint64_t tag, uint16_t dist, uint16_t cnum,
 	uint64_t rep_tx_time = (final_rx_ts + twr_delay_dtu) & DTU_DELAYEDTRX_MASK;
 	dwmac_tx_set_txtime(tx, rep_tx_time);
 
+	/* we have been the destination of this TWR sequence — Ergebnis erst
+	 * melden, wenn der REPORT physisch raus ist (siehe oben) */
+	report_pending_tag = tag;
+	report_pending_dist = dist;
+	report_pending_cnum = cnum;
+	dwmac_tx_set_complete_handler(tx, twr_report_tx_done);
+
 	bool res = dwmac_transmit(tx);
 	LOG_TX_RES(res, "Report to " LADDR_FMT ": distance %u cm", LADDR_PAR(tag),
 			   dist);
 
-	// we have been the destination of this TWR sequence
-	twr_handle_result(tag, twr_my_mac(tag), dist, cnum, false, false);
+	if (!res) {
+		/* TX fehlgeschlagen, es kommt kein TX-DONE — sofort melden. */
+		twr_handle_result(tag, twr_my_mac(tag), dist, cnum, false, false);
+	}
 
 	return res;
 }
@@ -420,8 +457,9 @@ static void twr_handle_result(uint64_t src, uint64_t dst, uint16_t dist,
 
 /* ANCOR */
 static void twr_handle_final(const struct twr_msg_final* msg_final,
-							 uint64_t final_rx_ts, uint64_t src)
+							 const struct rxbuf* rx, uint64_t src)
 {
+	uint64_t final_rx_ts = rx->ts;
 	DBG_UWB("Received Final from " LADDR_FMT, LADDR_PAR(src));
 
 	expected_msg = 0;
@@ -431,6 +469,20 @@ static void twr_handle_final(const struct twr_msg_final* msg_final,
 		= twr_distance_calculation(last_poll_rx_ts, resp_tx_ts, final_rx_ts,
 								   msg_final->round, msg_final->delay);
 	dist = twr_fixup_distance(dist);
+
+	/* STS-Prüfung: schlechte Qualität deutet auf einen Relay-Angriff hin.
+	 * Der Wert stammt aus dem IRQ dieses Frames (rx->sts_ok), nicht aus einem
+	 * späteren Registerzugriff. Der REPORT geht trotzdem raus (mit
+	 * FAILED_VALUE), damit der Initiator neu ansetzt. */
+	if (sts_active && !rx->sts_ok) {
+		LOG_ERR("STS schlecht auf FINAL (Qualität %d, Status 0x%04X) — "
+				"Distanz verworfen", rx->sts_qual, rx->sts_stat);
+		dist = TWR_FAILED_VALUE;
+	}
+
+	if (twr_final_cb) {
+		twr_final_cb(msg_final->round, msg_final->delay);
+	}
 
 	if (twr_send_report) {
 		// result will be handled after sending the report (time critical)
@@ -514,6 +566,28 @@ void twr_handle_message(const struct rxbuf* rx)
 		return;
 	}
 
+	/* STS-Prüfung für POLL und RESPONSE: Auch ihre Empfangszeitstempel gehen
+	 * in die Distanz ein (POLL beim Responder, RESPONSE beim Initiator) — ein
+	 * Frame mit schlechtem STS darf dafür nicht verwendet werden. FINAL wird
+	 * in twr_handle_final geprüft, REPORT trägt keinen Zeitstempel. */
+	if (sts_active && !rx->sts_ok) {
+		if (func == TWR_MSG_POLL) {
+			/* Nicht antworten: der Initiator läuft in seinen RX-Timeout und
+			 * setzt neu an. */
+			LOG_ERR("STS schlecht auf POLL (Qualität %d, Status 0x%04X) — "
+					"verworfen", rx->sts_qual, rx->sts_stat);
+			return;
+		}
+		if (func == TWR_MSG_RESP) {
+			/* Der Frame kam an, also feuert kein RX-Timeout mehr — selbst
+			 * neu ansetzen. */
+			LOG_ERR("STS schlecht auf RESPONSE (Qualität %d, Status 0x%04X) — "
+					"neuer Versuch", rx->sts_qual, rx->sts_stat);
+			twr_retry();
+			return;
+		}
+	}
+
 	switch (func) {
 	case TWR_MSG_POLL:
 		twr_send_response(src, rx->ts);
@@ -522,7 +596,7 @@ void twr_handle_message(const struct rxbuf* rx)
 		twr_send_final(src, rx->ts);
 		break;
 	case TWR_MSG_FINA:
-		twr_handle_final(dwprot_get_payload(rx->buf), rx->ts, src);
+		twr_handle_final(dwprot_get_payload(rx->buf), rx, src);
 		break;
 	case TWR_MSG_REPO:
 		twr_handle_report(dwprot_get_payload(rx->buf), src);
@@ -665,6 +739,11 @@ void twr_set_observer(twr_cb_t cb)
 	twr_observer_cb = cb;
 }
 
+void twr_set_final_observer(twr_final_cb_t cb)
+{
+	twr_final_cb = cb;
+}
+
 bool twr_in_progress(void)
 {
 	return in_progress;
@@ -682,4 +761,46 @@ uint64_t twr_get_source_mac(void)
 	} else {
 		return dwmac_get_mac64();
 	}
+}
+
+uint16_t twr_get_pto(void)
+{
+    return twr_pto;
+}
+
+void twr_configure_sts(const uint8_t *key16, const uint8_t *iv16)
+{
+    dwt_sts_cp_key_t sts_key;
+    dwt_sts_cp_iv_t  sts_iv;
+    memcpy(&sts_key, key16, 16);
+    memcpy(&sts_iv,  iv16,  16);
+
+    /* Radio anhalten, STS konfigurieren, dann RX neu starten */
+    dwt_forcetrxoff();
+    dwt_configurestsmode(DWT_STS_MODE_1);
+    dwt_configurestskey(&sts_key);
+    dwt_configurestsiv(&sts_iv);
+    dwt_configurestsloadiv();
+
+    /* Schlüsselmaterial sofort löschen */
+    memset(&sts_key, 0, sizeof(sts_key));
+    memset(&sts_iv,  0, sizeof(sts_iv));
+
+    sts_active = true;
+    LOG_INF("STS Modus 1 aktiv");
+}
+
+void twr_disable_sts(void)
+{
+    if (!sts_active) return;
+
+    dwt_forcetrxoff();
+    dwt_configurestsmode(DWT_STS_MODE_OFF);
+    sts_active = false;
+    LOG_INF("STS deaktiviert");
+}
+
+bool twr_sts_active(void)
+{
+    return sts_active;
 }

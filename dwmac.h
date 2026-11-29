@@ -68,8 +68,11 @@
 #define CONFIG_DECA_DEBUG_OUTPUT_IRQ 0
 #endif
 
-/* Buffer length is optimized for FIRA at the moment */
-#define DWMAC_RXBUF_LEN 70
+/* Buffer length is optimized for FIRA at the moment.
+ * Erhöht von 70 (libdeca-Default) auf 128, damit AUTH_RESPONSE mit ephemerem
+ * X25519-Pubkey (32B) + Ed25519-Signatur (64B) + MAC-Header (12B) = 108B in
+ * den Frame passt. */
+#define DWMAC_RXBUF_LEN 128
 
 #define LOG_TX_RES(_res, ...)                                                  \
 	do {                                                                       \
@@ -83,6 +86,12 @@ struct rxbuf {
 	uint8_t buf[DWMAC_RXBUF_LEN];
 	size_t len;
 	uint64_t ts; /* RX timestamp from DW3000 */
+	/* STS-Prüfung dieses Frames, im IRQ direkt nach dem Empfang gelesen (vor
+	 * dem nächsten RX, der die Register überschreibt). Ohne aktives STS ist
+	 * sts_ok immer true. */
+	bool sts_ok;
+	int16_t sts_qual;  /* Qualitätsindex (dwt_readstsquality) */
+	uint16_t sts_stat; /* Statusbits (dwt_readstsstatus), 0 = gut */
 #if CONFIG_DECA_DEBUG_IRQ_TIME
 	uint64_t ts_irq_start; /* IRQ start timestamp */
 	uint64_t ts_irq_end;   /* IRQ end timestamp */

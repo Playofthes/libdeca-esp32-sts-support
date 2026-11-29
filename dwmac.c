@@ -22,6 +22,7 @@
 #include "dwtime.h"
 #include "dwutil.h"
 #include "mac802154.h"
+#include "ranging.h" /* twr_sts_active() für STS-IV-Reload pro Frame */
 #include "platform/dwmac_task.h"
 
 #include "log.h"
@@ -437,6 +438,13 @@ bool dwmac_tx_raw(struct txbuf* tx)
 	/* make sure we're out of RX mode before initiating TX */
 	dwt_forcetrxoff();
 
+	/* STS-IV vor jedem Frame neu laden: hält den frei laufenden STS-Counter
+	 * beider Geräte synchron (Counter == IV beim Frame-Start). Ohne dies
+	 * driften die Counter auseinander → STS korreliert nicht → Müll-Timestamps. */
+	if (twr_sts_active()) {
+		dwt_configurestsloadiv();
+	}
+
 	if (tx->sleep_after_tx) {
 		dwhw_enable_tx_interrupt(false);
 		dwt_entersleepaftertx(1);
@@ -445,6 +453,9 @@ bool dwmac_tx_raw(struct txbuf* tx)
 	if (tx->len > 0) {
 		ret = dwt_writetxdata(tx->len, tx->buf, 0);
 		if (ret != DWT_SUCCESS) {
+			/* decamutexoff zwingend vor dem return — sonst bleiben die
+			 * Interrupts dauerhaft deaktiviert (Critical Section leckt). */
+			decamutexoff(stat);
 			return false;
 		}
 		// NOTE: this is not necessary to set if we use STS_MODE_ND
@@ -629,6 +640,9 @@ int dwmac_get_slot_us(size_t pkt_len, int slot_num)
 void dwmac_rx_reenable(void)
 {
 	if (rx_reenable) {
+		if (twr_sts_active()) {
+			dwt_configurestsloadiv();
+		}
 		dwt_rxenable(DWT_START_RX_IMMEDIATE);
 	}
 }

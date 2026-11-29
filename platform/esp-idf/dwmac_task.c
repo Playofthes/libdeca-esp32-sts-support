@@ -21,8 +21,18 @@
 #include "ranging.h"
 
 #define DWMAC_TASK_STACK_SIZE 4096 // TODO
-#define DWMAC_TASK_PRIO		  5	   // TODO
+#define DWMAC_TASK_PRIO		  7    // über den App-Tasks (Prio 5): Funkverarbeitung muss z. B. die parallel laufende Ed25519-Prüfung preempten können
 #define DWMAC_QUEUE_LEN		  10
+
+/* Auf Mehrkern-Chips (Terminal-ESP32) läuft der WLAN-Stack mit Prio 23 auf
+ * Core 0 und kann die Funkverarbeitung dort sekundenlang verdrängen (Scans,
+ * Reconnects) — den DWTASK daher auf Core 1 legen. Der ESP32-C3 (Transponder)
+ * hat nur Core 0. */
+#if CONFIG_FREERTOS_UNICORE
+#define DWMAC_TASK_CORE 0
+#else
+#define DWMAC_TASK_CORE 1
+#endif
 
 struct dwmac_event_s {
 	enum dwevent_e type;
@@ -76,7 +86,7 @@ int dwtask_init(void)
 	if (dwmac_task_hdl == NULL) {
 		BaseType_t err = xTaskCreatePinnedToCore(
 			dwmac_task, "dwmac_task", DWMAC_TASK_STACK_SIZE, NULL,
-			DWMAC_TASK_PRIO, &dwmac_task_hdl, 0);
+			DWMAC_TASK_PRIO, &dwmac_task_hdl, DWMAC_TASK_CORE);
 		if (err != pdTRUE) {
 			LOG_ERR("create task failed");
 			return ESP_FAIL;

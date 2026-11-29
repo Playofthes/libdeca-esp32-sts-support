@@ -44,20 +44,25 @@ static dwt_config_t config = {
 	.pdoaMode = DWT_PDOA_M0 /* off */
 };
 #else
-// default config
+/* Projektkonfiguration — weicht bewusst vom libdeca-Default ab (Default war:
+ * Kanal 9, PLEN_64, PAC8, txCode/rxCode 11, 6,8 Mbit/s, STS_LEN_64).
+ * Kanal 5 + lange Präambel (2048) + PAC32 + 850 kbit/s bringen Reichweite und
+ * Störfestigkeit auf Kosten der Airtime; STS_LEN_256 liefert einen genaueren
+ * STS-Zeitstempel (weniger Ausreißer). STS selbst (SP1) wird erst zur
+ * Laufzeit aktiviert (twr_configure_sts in ranging.c). */
 static dwt_config_t config = {
-	.chan = 9,
-	.txPreambLength = DWT_PLEN_64,
-	.rxPAC = DWT_PAC8,
-	.txCode = 11,
-	.rxCode = 11,
+	.chan = 5,
+	.txPreambLength = DWT_PLEN_2048,
+	.rxPAC = DWT_PAC32,
+	.txCode = 9,
+	.rxCode = 9,
 	.sfdType = DWT_SFD_IEEE_4Z,
-	.dataRate = DWT_BR_6M8,
+	.dataRate = DWT_BR_850K,
 	.phrMode = DWT_PHRMODE_STD,
 	.phrRate = DWT_PHRRATE_STD,
-	.sfdTO = (64 + 1 + 8 - 8),	 /* (plen + 1 + SFD length - PAC size) */
-	.stsMode = DWT_STS_MODE_OFF, // DWT_STS_MODE_1 | DWT_STS_MODE_SDC,
-	.stsLength = DWT_STS_LEN_64,
+	.sfdTO = 0, /* 0 = automatisch berechnet in dwphy_config() */
+	.stsMode = DWT_STS_MODE_OFF,
+	.stsLength = DWT_STS_LEN_256,
 	.pdoaMode = DWT_PDOA_M0, /* off */
 };
 #endif
