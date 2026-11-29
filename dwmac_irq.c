@@ -27,9 +27,9 @@ static const char* LOG_TAG = "DECA";
 #endif
 static uint32_t tx_done_cnt = 0;
 
-/* RX wieder einschalten. Bei aktivem STS vorher den IV laden: im freien
- * Empfang den IDLE-Slot, bei mehreren erwarteten Antworten den Slot der
- * Antwort. */
+/* Re-enable RX. With STS active, load the IV first: the IDLE slot in
+ * continuous RX, the slot of the response when multiple responses are
+ * expected. */
 static void dwmac_irq_rx_restart(void)
 {
 	if (dwmac_sts_active()) {
@@ -76,11 +76,11 @@ void dwmac_irq_rx_ok_cb(const dwt_cb_data_t* status)
 		dwt_readrxdata(rx->buf, status->datalength, 0);
 	}
 
-	/* STS-Prüfung für die Ranging-Schicht festhalten: Qualitätsindex UND
-	 * Status, wie in den Qorvo-Beispielen (ein Frame gilt nur, wenn beide gut
-	 * sind). Hier im IRQ, weil der nächste Empfang die Register überschreibt.
-	 * ranging.c verwirft damit POLL, RESPONSE und FINAL mit schlechtem STS —
-	 * die Zeitstempel aller drei Frames gehen in die Distanz ein. */
+	/* Record the STS check for the ranging layer: quality index AND status,
+	 * as in the Qorvo examples (a frame is only valid when both are good). Done
+	 * here in the IRQ because the next reception overwrites the registers.
+	 * ranging.c uses this to drop POLL, RESPONSE and FINAL with bad STS - the
+	 * timestamps of all three frames go into the distance. */
 	rx->sts_ok = true;
 	rx->sts_qual = 0;
 	rx->sts_stat = 0;
@@ -96,11 +96,11 @@ void dwmac_irq_rx_ok_cb(const dwt_cb_data_t* status)
 	}
 
 	if (status->rx_flags & DWT_CB_DATA_RX_FLAG_CPER) {
-		/* Kein Log hier: STS-Qualität ist nur für Ranging-Frames relevant.
-		 * Datenframes (z.B. AUTH_RESULT), die im STS-Modus SP1 empfangen werden,
-		 * nutzen die STS-Timestamp nicht; ihr Inhalt ist CRC-geschützt. Die MAC-
-		 * Schicht kennt die Frame-Arten nicht — ranging.c wertet rx->sts_ok aus
-		 * und loggt schlechte STS bei POLL, RESPONSE und FINAL selbst. */
+		/* No log here: STS quality is only relevant for ranging frames. Data
+		 * frames (e.g. AUTH_RESULT) received in STS mode SP1 do not use the STS
+		 * timestamp; their content is CRC protected. The MAC layer does not know the
+		 * frame types - ranging.c evaluates rx->sts_ok and logs bad STS on POLL,
+		 * RESPONSE and FINAL itself. */
 	} else if (status->rx_flags & DWT_CB_DATA_RX_FLAG_ND) {
 		// TODO: STS can also be used with data frames
 		int16_t stsq;
@@ -190,10 +190,10 @@ void dwmac_irq_tx_done_cb(const dwt_cb_data_t* dat)
 		return;
 	}
 
-	/* Folgt nach diesem TX ein Hardware-Auto-RX (DWT_RESPONSE_EXPECTED wird in
-	 * dwmac_tx_raw bei tx->resp ODER rx_reenable gesetzt)? Dann STS-IV jetzt
-	 * laden, damit der Empfangsframe denselben Counter-Startwert nutzt wie der
-	 * sendende Gegenpart: bei erwarteter Antwort deren Slot, sonst IDLE. */
+	/* Does a hardware auto-RX follow this TX (DWT_RESPONSE_EXPECTED is set
+	 * in dwmac_tx_raw for tx->resp OR rx_reenable)? Then load the STS IV now, so
+	 * the received frame uses the same counter start value as the sending peer:
+	 * the slot of the expected response, otherwise IDLE. */
 	if ((current_tx->resp || rx_reenable) && dwmac_sts_active()) {
 		dwmac_sts_load_iv(current_tx->resp ? current_tx->sts_rx_slot
 										   : DWMAC_STS_SLOT_IDLE);

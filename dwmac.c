@@ -43,9 +43,9 @@ static deca_err_cb dwmac_err_cb = NULL;
 static uint32_t mac_tx_cnt = 0;
 static struct txbuf tx_buffer;
 
-/* Abstand der STS-Slots im Zähler (iv0). Ein Vielfaches dessen, was selbst die
- * längste STS eines Frames an Zählerschritten verbraucht, damit sich die
- * Folgen zweier Slots nie überlappen. */
+/* Distance of the STS slots in the counter (iv0). A multiple of what even
+ * the longest STS of a frame consumes in counter steps, so the sequences of
+ * two slots never overlap. */
 #define DWMAC_STS_SLOT_STRIDE 0x10000UL
 
 static bool sts_active = false;
@@ -456,13 +456,13 @@ void dwmac_sts_enable(const uint8_t key16[16], const uint8_t iv16[16])
 	memcpy(&key, key16, sizeof(key));
 	memcpy(&sts_iv_base, iv16, sizeof(sts_iv_base));
 
-	/* Radio anhalten, STS konfigurieren */
+	/* stop the radio, configure STS */
 	dwt_forcetrxoff();
 	dwt_configurestsmode(DWT_STS_MODE_1);
 	dwt_configurestskey(&key);
 	dwmac_sts_load_iv(DWMAC_STS_SLOT_IDLE);
 
-	/* Schlüssel sofort löschen (volatile, damit es nicht wegoptimiert wird) */
+	/* wipe the key right away (volatile, so it is not optimized away) */
 	volatile uint8_t* p = (volatile uint8_t*)&key;
 	for (size_t i = 0; i < sizeof(key); i++) {
 		p[i] = 0;
@@ -503,10 +503,10 @@ bool dwmac_tx_raw(struct txbuf* tx)
 	/* make sure we're out of RX mode before initiating TX */
 	dwt_forcetrxoff();
 
-	/* STS-IV vor jedem Frame neu laden: hält den frei laufenden STS-Counter
-	 * beider Geräte synchron (Counter == IV beim Frame-Start). Ohne dies
-	 * driften die Counter auseinander → STS korreliert nicht → Müll-Timestamps.
-	 * Der Slot sorgt dafür, dass jede Frame-Art eine eigene STS-Folge hat. */
+	/* Reload the STS IV before every frame: keeps the free-running STS
+	 * counters of both devices in sync (counter == IV at frame start). Without
+	 * this the counters drift apart -> STS does not correlate -> garbage
+	 * timestamps. The slot gives every frame type its own STS sequence. */
 	if (sts_active) {
 		dwmac_sts_load_iv(tx->sts_tx_slot);
 	}
@@ -519,8 +519,8 @@ bool dwmac_tx_raw(struct txbuf* tx)
 	if (tx->len > 0) {
 		ret = dwt_writetxdata(tx->len, tx->buf, 0);
 		if (ret != DWT_SUCCESS) {
-			/* decamutexoff zwingend vor dem return — sonst bleiben die
-			 * Interrupts dauerhaft deaktiviert (Critical Section leckt). */
+			/* decamutexoff is mandatory before returning - otherwise interrupts
+			 * stay disabled forever (leaking critical section). */
 			decamutexoff(stat);
 			return false;
 		}

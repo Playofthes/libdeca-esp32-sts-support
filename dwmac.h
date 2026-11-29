@@ -69,9 +69,9 @@
 #endif
 
 /* Buffer length is optimized for FIRA at the moment.
- * Erhöht von 70 (libdeca-Default) auf 128, damit AUTH_RESPONSE mit ephemerem
- * X25519-Pubkey (32B) + Ed25519-Signatur (64B) + MAC-Header (12B) = 108B in
- * den Frame passt. */
+ * Increased from 70 (libdeca default) to 128, so that AUTH_RESPONSE with an
+ * ephemeral X25519 public key (32B) + Ed25519 signature (64B) + MAC header
+ * (12B) = 108B fits into the frame. */
 #define DWMAC_RXBUF_LEN 128
 
 #define LOG_TX_RES(_res, ...)                                                  \
@@ -86,12 +86,12 @@ struct rxbuf {
 	uint8_t buf[DWMAC_RXBUF_LEN];
 	size_t len;
 	uint64_t ts; /* RX timestamp from DW3000 */
-	/* STS-Prüfung dieses Frames, im IRQ direkt nach dem Empfang gelesen (vor
-	 * dem nächsten RX, der die Register überschreibt). Ohne aktives STS ist
-	 * sts_ok immer true. */
+	/* STS check of this frame, read in the IRQ right after reception (before
+	 * the next RX overwrites the registers). Without STS active, sts_ok is
+	 * always true. */
 	bool sts_ok;
-	int16_t sts_qual;  /* Qualitätsindex (dwt_readstsquality) */
-	uint16_t sts_stat; /* Statusbits (dwt_readstsstatus), 0 = gut */
+	int16_t sts_qual;  /* quality index (dwt_readstsquality) */
+	uint16_t sts_stat; /* status bits (dwt_readstsstatus), 0 = good */
 #if CONFIG_DECA_DEBUG_IRQ_TIME
 	uint64_t ts_irq_start; /* IRQ start timestamp */
 	uint64_t ts_irq_end;   /* IRQ end timestamp */
@@ -122,18 +122,18 @@ struct txbuf {
 	uint16_t pto;		 // preamble detect timeout in PAC (+1)
 	deca_to_cb to_cb;
 	deca_tx_complete_cb complete_cb;
-	uint8_t sts_tx_slot; // STS-IV-Slot dieses Frames (nur bei aktivem STS)
-	uint8_t sts_rx_slot; // STS-IV-Slot der erwarteten Antwort
+	uint8_t sts_tx_slot; // STS IV slot of this frame (only with STS active)
+	uint8_t sts_rx_slot; // STS IV slot of the expected response
 };
 
-/* STS (Scrambled Timestamp Sequence), Modus 1 (SP1).
+/* STS (Scrambled Timestamp Sequence), mode 1 (SP1).
  *
- * Vor jedem Frame (TX und RX) wird der STS-Zähler neu geladen, damit beide
- * Geräte mit demselben Startwert arbeiten. Damit nicht jeder Frame dieselbe
- * STS-Folge trägt, bekommt jede Frame-Art einen eigenen "Slot": der untere
- * 32-Bit-Teil des IV (iv0) wird um slot * DWMAC_STS_SLOT_STRIDE erhöht. Sender
- * und Empfänger müssen für denselben Frame denselben Slot wählen. Im freien
- * Empfang (kein Antwortfenster offen) gilt DWMAC_STS_SLOT_IDLE. */
+ * The STS counter is reloaded before every frame (TX and RX), so both devices
+ * start from the same value. To avoid every frame carrying the same STS
+ * sequence, each frame type gets its own "slot": the lower 32 bits of the IV
+ * (iv0) are increased by slot * DWMAC_STS_SLOT_STRIDE. Sender and receiver must
+ * choose the same slot for the same frame. In continuous RX (no response
+ * window open) DWMAC_STS_SLOT_IDLE is used. */
 #define DWMAC_STS_SLOT_IDLE 0
 
 void dwmac_sts_enable(const uint8_t key16[16], const uint8_t iv16[16]);
@@ -188,7 +188,7 @@ void dwmac_handle_rx_timeout(uint32_t status);
 void dwmac_handle_tx_done(void);
 void dwmac_handle_error(uint32_t status);
 
-/* INTERNAL: lädt den STS-IV für den gegebenen Slot (auch aus dem IRQ) */
+/* INTERNAL: loads the STS IV for the given slot (also from IRQ context) */
 void dwmac_sts_load_iv(uint8_t slot);
 
 #endif

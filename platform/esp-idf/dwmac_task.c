@@ -21,13 +21,13 @@
 #include "ranging.h"
 
 #define DWMAC_TASK_STACK_SIZE 4096 // TODO
-#define DWMAC_TASK_PRIO		  7    // über den App-Tasks (Prio 5): Funkverarbeitung muss z. B. die parallel laufende Ed25519-Prüfung preempten können
+#define DWMAC_TASK_PRIO		  7    // above the app tasks (prio 5): radio processing must be able to preempt e.g. a concurrent Ed25519 verification
 #define DWMAC_QUEUE_LEN		  10
 
-/* Auf Mehrkern-Chips (Terminal-ESP32) läuft der WLAN-Stack mit Prio 23 auf
- * Core 0 und kann die Funkverarbeitung dort sekundenlang verdrängen (Scans,
- * Reconnects) — den DWTASK daher auf Core 1 legen. Der ESP32-C3 (Transponder)
- * hat nur Core 0. */
+/* On multi-core chips (terminal ESP32) the WiFi stack runs with prio 23 on
+ * core 0 and can starve radio processing there for seconds (scans,
+ * reconnects) - so pin the DWTASK to core 1. The ESP32-C3 (transponder) only
+ * has core 0. */
 #if CONFIG_FREERTOS_UNICORE
 #define DWMAC_TASK_CORE 0
 #else

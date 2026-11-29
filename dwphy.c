@@ -44,12 +44,12 @@ static dwt_config_t config = {
 	.pdoaMode = DWT_PDOA_M0 /* off */
 };
 #else
-/* Projektkonfiguration — weicht bewusst vom libdeca-Default ab (Default war:
- * Kanal 9, PLEN_64, PAC8, txCode/rxCode 11, 6,8 Mbit/s, STS_LEN_64).
- * Kanal 5 + lange Präambel (2048) + PAC32 + 850 kbit/s bringen Reichweite und
- * Störfestigkeit auf Kosten der Airtime; STS_LEN_256 liefert einen genaueren
- * STS-Zeitstempel (weniger Ausreißer). STS selbst (SP1) wird erst zur
- * Laufzeit aktiviert (twr_configure_sts in ranging.c). */
+/* Project configuration - deliberately differs from the libdeca default
+ * (default was: channel 9, PLEN_64, PAC8, txCode/rxCode 11, 6.8 Mbit/s,
+ * STS_LEN_64). Channel 5 + long preamble (2048) + PAC32 + 850 kbit/s give
+ * more range and robustness at the cost of airtime; STS_LEN_256 gives a more
+ * accurate STS timestamp (fewer outliers). STS itself (SP1) is only enabled
+ * at runtime (twr_configure_sts in ranging.c). */
 static dwt_config_t config = {
 	.chan = 5,
 	.txPreambLength = DWT_PLEN_2048,

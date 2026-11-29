@@ -25,9 +25,9 @@
 #include "ranging.h"
 
 #define TWR_DEBUG_CALCULATION 0
-/* libdeca-Default: 3 Retries / 20 ms. Erhöht, damit ein TWR-Durchlauf
- * Kollisionen mit fremdem Verkehr (zweiter Transponder) intern übersteht,
- * statt sofort auf die langsameren App-Retries zurückzufallen. */
+/* libdeca default: 3 retries / 20 ms. Increased so that a TWR run survives
+ * collisions with other traffic (a second transponder) internally instead of
+ * falling back to the slower app retries right away. */
 #define TWR_MAX_RETRY		  9
 #define TWR_RETRY_DELAY		  25  /* random with this maximum in ms */
 #define TWR_SPI_US_PER_BYTE	  2.3 /* TODO: measured with 8MHz DMA for 12 byte */
@@ -80,10 +80,10 @@ static int retry = 0;
 static bool in_progress = false;
 static uint64_t last_poll_rx_ts;
 
-/* STS-IV-Slots pro Frame-Art (siehe dwmac.h). POLL muss der IDLE-Slot sein,
- * weil der Responder im freien Empfang auf ihn wartet. Alle übrigen Frames
- * liegen in einem Antwortfenster, deren Slot der Sender der vorherigen
- * Nachricht festlegt. Beide Seiten leiten den Slot nur aus der Frame-Art ab. */
+/* STS IV slots per frame type (see dwmac.h). POLL must be the IDLE slot,
+ * because the responder waits for it in continuous RX. All other frames are
+ * received in a response window whose slot is chosen by the sender of the
+ * previous message. Both sides derive the slot from the frame type only. */
 enum twr_sts_slot {
 	TWR_STS_SLOT_POLL = DWMAC_STS_SLOT_IDLE,
 	TWR_STS_SLOT_RESP = 1,
@@ -229,7 +229,7 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 	final_msg->cnum = twr_cnum;
 	final_msg->round = resp_rx_ts - poll_tx_ts;
 	final_msg->delay = final_tx_ts - resp_rx_ts;
-	/* Kopie für den FINAL-Beobachter (der TX-Puffer gehört gleich dem MAC). */
+	/* copy for the FINAL observer (the TX buffer belongs to the MAC soon) */
 	uint32_t sent_round = final_msg->round;
 	uint32_t sent_delay = final_msg->delay;
 
@@ -273,10 +273,10 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 	return res;
 }
 
-/* Ergebnis-Meldung erst nach TX-DONE des REPORTs (Delayed-TX ~10 ms):
- * Würde sie sofort gemeldet, sendet die Anwendung ihr AUTH_RESULT noch vor
- * dem REPORT und bricht ihn per forcetrxoff ab — der Initiator läuft dann
- * in einen Retry-Sturm und verpasst das Result. */
+/* Report the result only after TX-DONE of the REPORT (delayed TX ~10 ms):
+ * if it was reported right away, the application would send its AUTH_RESULT
+ * before the REPORT and abort it via forcetrxoff - the initiator then ends up
+ * in a retry storm and misses the result. */
 static uint64_t report_pending_tag;
 static uint16_t report_pending_dist;
 static uint16_t report_pending_cnum;
@@ -307,8 +307,8 @@ static bool twr_send_report_msg(uint64_t tag, uint16_t dist, uint16_t cnum,
 	dwmac_tx_set_txtime(tx, rep_tx_time);
 	dwmac_tx_set_sts_slots(tx, TWR_STS_SLOT_REPORT, DWMAC_STS_SLOT_IDLE);
 
-	/* we have been the destination of this TWR sequence — Ergebnis erst
-	 * melden, wenn der REPORT physisch raus ist (siehe oben) */
+	/* we have been the destination of this TWR sequence - report the result
+	 * only once the REPORT is actually on air (see above) */
 	report_pending_tag = tag;
 	report_pending_dist = dist;
 	report_pending_cnum = cnum;
@@ -485,18 +485,17 @@ static void twr_handle_final(const struct twr_msg_final* msg_final,
 								   msg_final->round, msg_final->delay);
 	dist = twr_fixup_distance(dist);
 
-	/* STS-Prüfung: schlechte Qualität deutet auf einen Relay-Angriff hin.
-	 * Der Wert stammt aus dem IRQ dieses Frames (rx->sts_ok), nicht aus einem
-	 * späteren Registerzugriff. Der REPORT geht trotzdem raus (mit
-	 * FAILED_VALUE), damit der Initiator neu ansetzt. */
+	/* STS check: bad quality indicates a relay attack. The value comes from
+	 * the IRQ of this frame (rx->sts_ok), not from a later register access. The
+	 * REPORT is still sent (with FAILED_VALUE), so the initiator starts over. */
 	bool sts_bad = dwmac_sts_active() && !rx->sts_ok;
 	if (sts_bad) {
-		LOG_ERR("STS schlecht auf FINAL (Qualität %d, Status 0x%04X) — "
-				"Distanz verworfen", rx->sts_qual, rx->sts_stat);
+		LOG_ERR("Bad STS on FINAL (quality %d, status 0x%04X) - "
+				"distance dropped", rx->sts_qual, rx->sts_stat);
 		dist = TWR_FAILED_VALUE;
 	}
 
-	/* Den FINAL-Beobachter nur mit Werten aus einem gültigen Frame füttern */
+	/* only feed the FINAL observer with values from a valid frame */
 	if (twr_final_cb && !sts_bad) {
 		twr_final_cb(msg_final->round, msg_final->delay);
 	}
@@ -583,23 +582,23 @@ void twr_handle_message(const struct rxbuf* rx)
 		return;
 	}
 
-	/* STS-Prüfung für POLL und RESPONSE: Auch ihre Empfangszeitstempel gehen
-	 * in die Distanz ein (POLL beim Responder, RESPONSE beim Initiator) — ein
-	 * Frame mit schlechtem STS darf dafür nicht verwendet werden. FINAL wird
-	 * in twr_handle_final geprüft, REPORT trägt keinen Zeitstempel. */
+	/* STS check for POLL and RESPONSE: their RX timestamps go into the
+	 * distance as well (POLL at the responder, RESPONSE at the initiator) - a
+	 * frame with bad STS must not be used for that. FINAL is checked in
+	 * twr_handle_final, REPORT carries no timestamp. */
 	if (dwmac_sts_active() && !rx->sts_ok) {
 		if (func == TWR_MSG_POLL) {
-			/* Nicht antworten: der Initiator läuft in seinen RX-Timeout und
-			 * setzt neu an. */
-			LOG_ERR("STS schlecht auf POLL (Qualität %d, Status 0x%04X) — "
-					"verworfen", rx->sts_qual, rx->sts_stat);
+			/* Do not answer: the initiator runs into its RX timeout and
+			 * starts over. */
+			LOG_ERR("Bad STS on POLL (quality %d, status 0x%04X) - "
+					"dropped", rx->sts_qual, rx->sts_stat);
 			return;
 		}
 		if (func == TWR_MSG_RESP) {
-			/* Der Frame kam an, also feuert kein RX-Timeout mehr — selbst
-			 * neu ansetzen. */
-			LOG_ERR("STS schlecht auf RESPONSE (Qualität %d, Status 0x%04X) — "
-					"neuer Versuch", rx->sts_qual, rx->sts_stat);
+			/* The frame arrived, so no RX timeout will fire - start over
+			 * ourselves. */
+			LOG_ERR("Bad STS on RESPONSE (quality %d, status 0x%04X) - "
+					"retrying", rx->sts_qual, rx->sts_stat);
 			twr_retry();
 			return;
 		}

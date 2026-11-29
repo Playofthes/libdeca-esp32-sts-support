@@ -36,12 +36,13 @@ bool twr_in_progress(void);
 void twr_cancel(void);
 void twr_set_observer(twr_cb_t cb);
 
-/** FINAL-Beobachter: liefert die beiden Zeitwerte (round, delay) eines
- * FINAL-Frames — auf der Initiator-Seite für jeden gesendeten FINAL, auf der
- * Responder-Seite für jeden empfangenen, mit dem die Distanz gerechnet wird.
- * Die Werte stehen ungeschützt in der UWB-Nutzlast (nur CRC); die Anwendung
- * kann sie damit über einen zweiten, authentifizierten Weg abgleichen.
- * Aufruf im DWTASK-Kontext, zeitkritisch: nur Werte wegspeichern. */
+/**
+ * FINAL observer: delivers the two time values (round, delay) of a FINAL
+ * frame - on the initiator side for every FINAL sent, on the responder side
+ * for every FINAL received that is used to calculate the distance.
+ * The values are unprotected in the UWB payload (CRC only); the application
+ * can use this to cross-check them over a second, authenticated channel.
+ * Called in DWTASK context, time critical: only store the values. */
 typedef void (*twr_final_cb_t)(uint32_t round, uint32_t delay);
 void twr_set_final_observer(twr_final_cb_t cb);
 
@@ -56,33 +57,30 @@ double twr_distance_calculation_dtu(uint32_t poll_rx_ts, uint32_t resp_tx_ts,
 uint16_t twr_get_pto(void);
 
 /**
- * twr_configure_sts() — STS (Scrambled Timestamp Sequence) für Ranging aktivieren.
+ * twr_configure_sts() - enable STS (Scrambled Timestamp Sequence) for ranging.
  *
- * Schaltet den DW3000 in STS-Modus 1 (SP1) und lädt den sitzungsspezifischen
- * AES-128-Schlüssel und IV. Muss auf BEIDEN Geräten vor dem ersten TWR-Frame
- * mit identischem Schlüssel/IV aufgerufen werden.
+ * Switches the DW3000 to STS mode 1 (SP1) and loads the session specific
+ * AES-128 key and IV. Must be called on BOTH devices with identical key/IV
+ * before the first TWR frame.
  *
- * key16: 16-Byte AES-128-Schlüssel
- * iv16:  16-Byte Initialisierungsvektor
- */
+ * key16: 16 byte AES-128 key
+ * iv16:  16 byte initialization vector */
 void twr_configure_sts(const uint8_t *key16, const uint8_t *iv16);
 
 /**
- * twr_disable_sts() — STS deaktivieren und zu Normalmodus zurückkehren.
+ * twr_disable_sts() - disable STS and return to normal mode.
  *
- * Schaltet den DW3000 zurück in STS-Modus OFF (SP0).
- * Sicher mehrfach aufrufbar (no-op wenn STS nicht aktiv).
- */
+ * Switches the DW3000 back to STS mode OFF (SP0).
+ * Safe to call multiple times (no-op if STS is not active). */
 void twr_disable_sts(void);
 
 /**
- * twr_sts_active() — true, solange STS für das Ranging aktiv ist.
+ * twr_sts_active() - true while STS is active for ranging.
  *
- * Der Zustand liegt in der dwmac-Schicht (dwmac_sts_active()). Sie lädt vor
- * JEDEM Frame (TX und RX) den STS-IV neu, mit einem eigenen Zähler-Slot pro
- * Frame-Art (POLL, RESPONSE, FINAL, REPORT). Das hält die STS-Counter beider
- * Geräte synchron und gibt jedem Frame einer Messung eine andere STS-Folge.
- */
+ * The state lives in the dwmac layer (dwmac_sts_active()). It reloads the STS
+ * IV before EVERY frame (TX and RX), with its own counter slot per frame type
+ * (POLL, RESPONSE, FINAL, REPORT). This keeps the STS counters of both devices
+ * in sync and gives every frame of a measurement a different STS sequence. */
 bool twr_sts_active(void);
 
 #endif
