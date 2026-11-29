@@ -69,9 +69,9 @@
 #endif
 
 /* Buffer length is optimized for FIRA at the moment.
- * Increased from 70 (libdeca default) to 128, so that AUTH_RESPONSE with an
- * ephemeral X25519 public key (32B) + Ed25519 signature (64B) + MAC header
- * (12B) = 108B fits into the frame. */
+ * Increased from 70 (upstream default) to 128, so that application frames
+ * carrying e.g. a 32 byte public key plus a 64 byte signature (108 bytes
+ * including the MAC header) fit into one frame. */
 #define DWMAC_RXBUF_LEN 128
 
 #define LOG_TX_RES(_res, ...)                                                  \

@@ -26,8 +26,8 @@
 
 #define TWR_DEBUG_CALCULATION 0
 /* libdeca default: 3 retries / 20 ms. Increased so that a TWR run survives
- * collisions with other traffic (a second transponder) internally instead of
- * falling back to the slower app retries right away. */
+ * collisions with other traffic (e.g. a second initiator) internally instead
+ * of falling back to slower application level retries right away. */
 #define TWR_MAX_RETRY		  9
 #define TWR_RETRY_DELAY		  25  /* random with this maximum in ms */
 #define TWR_SPI_US_PER_BYTE	  2.3 /* TODO: measured with 8MHz DMA for 12 byte */
@@ -274,9 +274,9 @@ static bool twr_send_final(uint64_t ancor, uint64_t resp_rx_ts)
 }
 
 /* Report the result only after TX-DONE of the REPORT (delayed TX ~10 ms):
- * if it was reported right away, the application would send its AUTH_RESULT
- * before the REPORT and abort it via forcetrxoff - the initiator then ends up
- * in a retry storm and misses the result. */
+ * if it was reported right away, an application reacting to the result could
+ * transmit before the REPORT is on air and abort it via forcetrxoff - the
+ * initiator then ends up in a retry storm and misses the result. */
 static uint64_t report_pending_tag;
 static uint16_t report_pending_dist;
 static uint16_t report_pending_cnum;
@@ -781,7 +781,7 @@ uint64_t twr_get_source_mac(void)
 
 uint16_t twr_get_pto(void)
 {
-    return twr_pto;
+	return twr_pto;
 }
 
 void twr_configure_sts(const uint8_t* key16, const uint8_t* iv16)

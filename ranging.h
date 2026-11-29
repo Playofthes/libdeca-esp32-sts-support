@@ -65,7 +65,7 @@ uint16_t twr_get_pto(void);
  *
  * key16: 16 byte AES-128 key
  * iv16:  16 byte initialization vector */
-void twr_configure_sts(const uint8_t *key16, const uint8_t *iv16);
+void twr_configure_sts(const uint8_t* key16, const uint8_t* iv16);
 
 /**
  * twr_disable_sts() - disable STS and return to normal mode.
