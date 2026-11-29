@@ -30,6 +30,9 @@ Alternatively point to an existing checkout:
 
     export DECADRIVER_DIR=/path/to/dw3000-decadriver-source
 
+The path is stored in the CMake cache of the build directory, so the variable
+is only needed for the first build in each build directory.
+
 
 ## Building and flashing
 

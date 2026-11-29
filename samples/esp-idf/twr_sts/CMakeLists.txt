@@ -7,18 +7,23 @@ get_filename_component(LIBDECA_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE
 
 # decadriver: defaults to components/dw3000-decadriver-source in the sample,
 # can be overridden with  -D DECADRIVER_DIR=...  or the environment variable.
-if(NOT DEFINED DECADRIVER_DIR)
-    if(DEFINED ENV{DECADRIVER_DIR})
-        set(DECADRIVER_DIR "$ENV{DECADRIVER_DIR}")
-    else()
-        set(DECADRIVER_DIR "${CMAKE_CURRENT_LIST_DIR}/components/dw3000-decadriver-source")
-    endif()
+# A valid path is stored in the CMake cache of the build directory, so the
+# environment variable is only needed for the first configure.
+if(DECADRIVER_DIR)
+    set(_decadriver_dir "${DECADRIVER_DIR}")
+elseif(DEFINED ENV{DECADRIVER_DIR})
+    set(_decadriver_dir "$ENV{DECADRIVER_DIR}")
+else()
+    set(_decadriver_dir "${CMAKE_CURRENT_LIST_DIR}/components/dw3000-decadriver-source")
 endif()
 
-if(NOT EXISTS "${DECADRIVER_DIR}/platform/esp-idf/decadriver/CMakeLists.txt")
-    message(FATAL_ERROR "decadriver not found in ${DECADRIVER_DIR} "
-                        "(see README.md)")
+if(NOT EXISTS "${_decadriver_dir}/platform/esp-idf/decadriver/CMakeLists.txt")
+    message(FATAL_ERROR "decadriver not found in ${_decadriver_dir} "
+                        "(set DECADRIVER_DIR, see README.md)")
 endif()
+
+set(DECADRIVER_DIR "${_decadriver_dir}" CACHE PATH
+    "Path to dw3000-decadriver-source" FORCE)
 
 set(EXTRA_COMPONENT_DIRS
     "${DECADRIVER_DIR}/platform/esp-idf/decadriver"
