@@ -1,0 +1,44 @@
+menu "TWR STS Test"
+
+    choice TWR_STS_ROLE
+        prompt "Role of this board"
+        default TWR_STS_ROLE_INITIATOR
+
+        config TWR_STS_ROLE_INITIATOR
+            bool "Initiator (starts the measurements, address 0x0002)"
+
+        config TWR_STS_ROLE_RESPONDER
+            bool "Responder (answers, address 0x0001)"
+    endchoice
+
+    choice TWR_STS_MODE
+        prompt "STS mode"
+        default TWR_STS_MODE_ON
+        help
+            Both boards need the same mode, except for the "wrong key"
+            negative test, which is set on ONE board only.
+
+        config TWR_STS_MODE_ON
+            bool "STS on (shared test key)"
+
+        config TWR_STS_MODE_WRONG_KEY
+            bool "STS on, but with a wrong key (negative test)"
+            help
+                This board uses a slightly modified key. The STS check must
+                fail and NO valid distance may be reported.
+
+        config TWR_STS_MODE_OFF
+            bool "STS off (reference measurement)"
+    endchoice
+
+    config TWR_STS_INTERVAL_MS
+        int "Pause between two measurements (ms, initiator only)"
+        default 200
+        range 10 60000
+
+    config TWR_STS_STATS_EVERY
+        int "Print statistics every N measurements"
+        default 20
+        range 1 10000
+
+endmenu

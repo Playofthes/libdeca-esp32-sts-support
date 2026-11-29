@@ -4,5 +4,4 @@ idf_component_register(SRCS dwhw.c dwmac.c dwmac_irq.c dwphy.c dwtime.c ranging.
                             mac802154.c dwutil.c dwtest.c
                        INCLUDE_DIRS "."
                        PRIV_INCLUDE_DIRS platform platform/esp-idf/priv
-                                         "../dw3000-decadriver-source/platform/esp-idf/decadriver/priv"
                        REQUIRES decadriver freertos)

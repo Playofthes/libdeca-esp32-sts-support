@@ -1,0 +1,2 @@
+# Role: responder (address 0x0001)
+CONFIG_TWR_STS_ROLE_RESPONDER=y

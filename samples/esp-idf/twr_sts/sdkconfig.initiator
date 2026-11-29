@@ -1,0 +1,2 @@
+# Role: initiator (address 0x0002)
+CONFIG_TWR_STS_ROLE_INITIATOR=y
