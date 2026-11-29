@@ -97,7 +97,7 @@ void dwmac_irq_rx_ok_cb(const dwt_cb_data_t* status)
 
 	if (status->rx_flags & DWT_CB_DATA_RX_FLAG_CPER) {
 		/* No log here: STS quality is only relevant for ranging frames. Data
-		 * frames (e.g. AUTH_RESULT) received in STS mode SP1 do not use the STS
+		 * frames received in STS mode SP1 do not use the STS
 		 * timestamp; their content is CRC protected. The MAC layer does not know the
 		 * frame types - ranging.c evaluates rx->sts_ok and logs bad STS on POLL,
 		 * RESPONSE and FINAL itself. */
@@ -190,13 +190,25 @@ void dwmac_irq_tx_done_cb(const dwt_cb_data_t* dat)
 		return;
 	}
 
-	/* Does a hardware auto-RX follow this TX (DWT_RESPONSE_EXPECTED is set
-	 * in dwmac_tx_raw for tx->resp OR rx_reenable)? Then load the STS IV now, so
-	 * the received frame uses the same counter start value as the sending peer:
-	 * the slot of the expected response, otherwise IDLE. */
-	if ((current_tx->resp || rx_reenable) && dwmac_sts_active()) {
-		dwmac_sts_load_iv(current_tx->resp ? current_tx->sts_rx_slot
-										   : DWMAC_STS_SLOT_IDLE);
+	/* A hardware auto-RX follows this TX when DWT_RESPONSE_EXPECTED was set in
+	 * dwmac_tx_raw (tx->resp OR rx_reenable). With STS active, the RX must
+	 * start with the IV of the right slot:
+	 *
+	 * - Response expected: the RX starts only after rx_delay, so loading the
+	 *   IV of the response slot now is in time.
+	 * - No response expected, only rx_reenable: the auto-RX starts right
+	 *   after the TX, before this IRQ runs, and keeps the counter of the frame
+	 *   we just sent. Loading the IV then has no effect on the running RX, so
+	 *   the next POLL would fail the STS check. Restart RX with the IDLE slot
+	 *   instead. */
+	if (dwmac_sts_active()) {
+		if (current_tx->resp) {
+			dwmac_sts_load_iv(current_tx->sts_rx_slot);
+		} else if (rx_reenable && !current_tx->sleep_after_tx) {
+			dwt_forcetrxoff();
+			dwmac_sts_load_iv(DWMAC_STS_SLOT_IDLE);
+			dwt_rxenable(DWT_START_RX_IMMEDIATE);
+		}
 	}
 
 	dwtask_queue_event(DWEVT_TX_DONE, NULL);
