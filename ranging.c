@@ -319,7 +319,7 @@ static bool twr_send_report_msg(uint64_t tag, uint16_t dist, uint16_t cnum,
 			   dist);
 
 	if (!res) {
-		/* TX fehlgeschlagen, es kommt kein TX-DONE — sofort melden. */
+		/* TX failed, no TX-DONE will follow - report right away */
 		twr_handle_result(tag, twr_my_mac(tag), dist, cnum, false, false);
 	}
 

@@ -60,7 +60,7 @@ static dwt_config_t config = {
 	.dataRate = DWT_BR_850K,
 	.phrMode = DWT_PHRMODE_STD,
 	.phrRate = DWT_PHRRATE_STD,
-	.sfdTO = 0, /* 0 = automatisch berechnet in dwphy_config() */
+	.sfdTO = 0, /* 0 = calculated automatically in dwphy_config() */
 	.stsMode = DWT_STS_MODE_OFF,
 	.stsLength = DWT_STS_LEN_256,
 	.pdoaMode = DWT_PDOA_M0, /* off */
