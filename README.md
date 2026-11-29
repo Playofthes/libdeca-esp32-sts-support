@@ -1,7 +1,8 @@
 # libdeca - UWB Library for Qorvo/Decawave DW3000
 
 > **Note:** This is a fork of [br101/libdeca](https://github.com/br101/libdeca)
-> with STS support for ranging. See [Changes in this fork](#changes-in-this-fork).
+> with STS support for ranging. See [FORK.md](FORK.md) for the differences
+> and how to use them.
 
 This is a library with convenient functions and abstractions on top of the API provided by `decadriver` and `dwt_uwb_driver`.
 
@@ -96,47 +97,24 @@ then the interrupt processing on your CPU is not fast enough (in this case we wa
 ## Changes in this fork
 
 Modified in 2026 by Moritz, based on upstream commit `8bcd079`.
+**Full details, usage guide and security notes: [FORK.md](FORK.md).**
 
-### STS (Scrambled Timestamp Sequence) for TWR
-
-STS mode 1 (SP1) secures the TWR timestamps against manipulation (e.g.
-distance reduction attacks). Both sides configure the same 16 byte AES-128
-key and IV before ranging:
-
-```
-twr_configure_sts(key16, iv16);  // on both devices, identical key/IV
-twr_start(0x0001);               // ranging as usual
-...
-twr_disable_sts();
-```
-
-* The STS IV is reloaded before every frame, so the STS counters of both
-  devices stay in sync. Each frame type (POLL, RESPONSE, FINAL, REPORT) uses
-  its own IV slot, so the frames of one measurement carry different STS
-  sequences (see `dwmac.h`).
-* The STS quality and status of every received frame are stored in
-  `struct rxbuf` (`sts_ok`, `sts_qual`, `sts_stat`). POLL, RESPONSE and FINAL
-  with a bad STS are dropped, no distance is reported for them.
-* `twr_set_final_observer()` delivers the `round`/`delay` values of every
-  FINAL, so an application can cross-check them over an authenticated channel.
-* Key and IV should be derived per session from a negotiated secret. Internal
-  TWR retries reuse the same key/IV and thus the same STS sequences.
-
-An ESP-IDF example for two Makerfabs ESP32 UWB DW3000 boards is in
-[samples/esp-idf/twr_sts](samples/esp-idf/twr_sts).
-
-### Other changes
-
-* Default PHY configuration: channel 5, preamble 2048, PAC 32, 850 kbit/s,
-  STS length 256 (upstream: channel 9, preamble 64, 6.8 Mbit/s) for more range
-  and robustness. **All devices must use the same configuration.**
-* TWR: 9 retries instead of 3, the result on the responder is reported only
+* **STS for TWR:** `twr_configure_sts(key16, iv16)` enables STS mode 1 (SP1)
+  with a session specific AES-128 key and IV on both devices. POLL, RESPONSE
+  and FINAL with a bad STS are rejected, and each frame type uses its own STS
+  IV slot.
+* **New API:** `twr_disable_sts()`, `twr_sts_active()`,
+  `twr_set_final_observer()`, `twr_get_pto()`, and the STS result of every
+  received frame in `struct rxbuf`.
+* **Different default PHY configuration:** channel 5, preamble 2048,
+  850 kbit/s, STS length 256 (upstream: channel 9, preamble 64, 6.8 Mbit/s).
+  **Not compatible with devices using the upstream defaults.**
+* **TWR:** 9 retries instead of 3, larger RX buffer, responder result reported
   after the REPORT was transmitted.
-* `DWMAC_RXBUF_LEN` increased from 70 to 128 bytes.
-* ESP-IDF: DWTASK runs with priority 7 and on core 1 on multi-core chips.
-* Fix: interrupts stayed disabled when `dwt_writetxdata()` failed in
-  `dwmac_tx_raw()`.
-* ESP-IDF component: removed a hardcoded decadriver include path.
+* **Fixes:** leaking critical section in `dwmac_tx_raw()`, hardcoded include
+  path in the ESP-IDF component.
+* **Example:** [samples/esp-idf/twr_sts](samples/esp-idf/twr_sts) for two
+  Makerfabs ESP32 UWB DW3000 boards.
 
 
 ## License ##
